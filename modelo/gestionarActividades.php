@@ -54,8 +54,27 @@ function validarId($id) {
     return $idActividad;
 }
 
+// Filtros de la busqueda (vienen en la URL: ?nombre=...&municipio=...&anio=...). Vacios = sin filtro.
+function leerFiltros($entrada) {
+    $texto = function ($campo, $maximo) use ($entrada) {
+        $valor = $entrada[$campo] ?? '';
+        return is_string($valor) ? mb_substr(trim($valor), 0, $maximo) : '';
+    };
+    $anio = $texto('anio', 4);
+    if ($anio !== '' && filter_var($anio, FILTER_VALIDATE_INT, ["options" => ["min_range" => 1900, "max_range" => 2100]]) === false) {
+        http_response_code(400);
+        throw new Exception("Ingresa un año válido");
+    }
+    return [
+        'nombre' => $texto('nombre', 100),
+        'municipio' => $texto('municipio', 50),
+        'anio' => $anio
+    ];
+}
+
 try {
-    if (!isset($_SESSION['documento'], $_SESSION['rol'])) {
+    // idAsociado se usa para saber en que actividades participa quien inicio sesion
+    if (!isset($_SESSION['documento'], $_SESSION['rol'], $_SESSION['idAsociado'])) {
         http_response_code(401);
         throw new Exception("Inicia sesión para acceder a actividades");
     }
@@ -77,11 +96,32 @@ try {
 
     switch ($metodo) {
         case 'GET':
-            $resultado = [
-                "success" => true,
-                "rol" => $_SESSION['rol'],
-                "actividades" => $actividades->obtenerActividades()
-            ];
+            if (isset($_GET['idActividad'])) {
+                // ?idActividad=N: reparto del recaudo y lista de participantes de esa actividad
+                $reparto = $actividades->obtenerReparto(validarId($_GET['idActividad']));
+                if (!$reparto) {
+                    http_response_code(404);
+                    throw new Exception("No se encontró la actividad");
+                }
+                // El documento de los demas asociados solo lo ve el administrador
+                if ($_SESSION['rol'] !== 'admin') {
+                    $reparto['participantes'] = array_map(function ($participante) {
+                        unset($participante['documento']);
+                        return $participante;
+                    }, $reparto['participantes']);
+                }
+                $resultado = [
+                    "success" => true,
+                    "idAsociadoSesion" => $_SESSION['idAsociado'],
+                    "reparto" => $reparto
+                ];
+            } else {
+                $resultado = [
+                    "success" => true,
+                    "rol" => $_SESSION['rol'],
+                    "actividades" => $actividades->obtenerActividades($_SESSION['idAsociado'], leerFiltros($_GET))
+                ];
+            }
             http_response_code(200);
             break;
 

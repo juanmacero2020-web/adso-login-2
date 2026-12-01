@@ -5,11 +5,16 @@ let prestamos = [];
 let accionesConfiguradas = false;
 const formulario = document.getElementById("formularioPrestamo");
 const modalFormulario = new bootstrap.Modal(document.getElementById("modalFormulario"));
+// Nuevo: modal con las cuotas pagadas de un prestamo
+const modalPagos = new bootstrap.Modal(document.getElementById("modalPagos"));
+const formularioFiltros = document.getElementById("formularioFiltros");
 
 // Tasa fija del club: 1% mensual (la misma constante TASA_INTERES de prestamos.php)
 const TASA_INTERES = 1;
+const API_PRESTAMOS = "../modelo/gestionarPrestamos.php";
 
-async function solicitarApi(metodo, datos) {
+// Nuevo: "ruta" permite mandar filtros o el id del prestamo en la URL (solo en GET)
+async function solicitarApi(metodo, datos, ruta = API_PRESTAMOS) {
     const opciones = {
         method: metodo,
         headers: {
@@ -20,7 +25,7 @@ async function solicitarApi(metodo, datos) {
     if (datos) {
         opciones.body = JSON.stringify(datos);
     }
-    const respuesta = await fetch("../modelo/gestionarPrestamos.php", opciones);
+    const respuesta = await fetch(ruta, opciones);
 
     if (respuesta.status === 401) {
         window.location.href = "../vista/login.html";
@@ -40,25 +45,62 @@ async function solicitarApi(metodo, datos) {
     return resultado;
 }
 
+// Filtros del admin listos para la URL (?documento=...&desde=...&hasta=...)
+function leerFiltros() {
+    return new URLSearchParams({
+        documento: document.getElementById("filtroDocumento").value.trim(),
+        desde: document.getElementById("filtroDesde").value,
+        hasta: document.getElementById("filtroHasta").value
+    });
+}
+
 async function cargarPrestamos() {
     try {
-        const resultado = await solicitarApi("GET");
+        const resultado = await solicitarApi("GET", null, `${API_PRESTAMOS}?${leerFiltros()}`);
         esAdministrador = resultado.rol === "admin";
         configurarAcciones();
 
         prestamos = resultado.prestamos;
+        mostrarResumen();
         mostrarPrestamos();
     } catch (error) {
+        document.getElementById("resumenPrestamos").textContent = "";
         mostrarMensajeTabla("No se pudieron cargar los préstamos: " + error.message);
     }
 }
+
+// Nuevo: cantidad de prestamos, valor prestado y total pagado de lo que se ve en la tabla.
+// Si el admin busca por cedula, el total pagado es lo que ha pagado ese asociado.
+function mostrarResumen() {
+    const cantidad = prestamos.length;
+    const valorPrestado = prestamos.reduce((suma, p) => suma + Number(p.valorPrestamo), 0);
+    const totalPagado = prestamos.reduce((suma, p) => suma + Number(p.totalPagado), 0);
+
+    let texto = `${cantidad} ${cantidad === 1 ? "préstamo" : "préstamos"}`;
+    const documento = document.getElementById("filtroDocumento").value.trim();
+    if (esAdministrador && documento && cantidad > 0) {
+        texto += ` de ${prestamos[0].asociado}`;
+    }
+    texto += ` · Valor prestado: ${formatearDinero(valorPrestado)} · Total pagado: ${formatearDinero(totalPagado)}`;
+    document.getElementById("resumenPrestamos").textContent = texto;
+}
+
+formularioFiltros.addEventListener("submit", (evento) => {
+    evento.preventDefault();
+    cargarPrestamos();
+});
+
+document.getElementById("botonLimpiarFiltros").addEventListener("click", () => {
+    formularioFiltros.reset();
+    cargarPrestamos();
+});
 
 function mostrarMensajeTabla(mensaje) {
     listaPrestamos.replaceChildren();
     const fila = document.createElement("tr");
     const celda = document.createElement("td");
-    // El admin tiene dos columnas mas (Asociado y Acciones)
-    celda.colSpan = esAdministrador ? 12 : 10;
+    // El admin tiene una columna mas (Asociado)
+    celda.colSpan = esAdministrador ? 12 : 11;
     celda.className = "text-center py-4 text-muted";
     celda.textContent = mensaje;
     fila.append(celda);
@@ -74,7 +116,7 @@ function formatearDinero(valor) {
 
 function mostrarPrestamos() {
     if (prestamos.length === 0) {
-        mostrarMensajeTabla(esAdministrador ? "No hay préstamos registrados" : "No tienes préstamos registrados");
+        mostrarMensajeTabla(esAdministrador ? "No hay préstamos que coincidan con la búsqueda" : "No tienes préstamos registrados");
         return;
     }
     listaPrestamos.replaceChildren();
@@ -96,11 +138,20 @@ function mostrarPrestamos() {
             crearCelda(formatearDinero(prestamo.saldo), "text-nowrap"),
             crearCeldaEstado(prestamo.estado)
         );
+        const acciones = document.createElement("td");
+        acciones.className = "text-nowrap";
+
+        // Nuevo: todos pueden ver las cuotas pagadas (valor y fecha) del prestamo
+        const botonPagos = document.createElement("button");
+        botonPagos.type = "button";
+        botonPagos.className = "btn btn-sm btn-outline-secondary me-2";
+        botonPagos.title = "Ver pagos";
+        botonPagos.innerHTML = `<i class="bi bi-receipt"></i>`;
+        botonPagos.addEventListener("click", () => verPagos(prestamo));
+        acciones.append(botonPagos);
+
         // Botones de editar y eliminar, igual que en actividades.js
         if (esAdministrador) {
-            const acciones = document.createElement("td");
-            acciones.className = "text-nowrap";
-
             const botonEditar = document.createElement("button");
             botonEditar.type = "button";
             botonEditar.className = "btn btn-sm btn-outline-primary me-2";
@@ -125,9 +176,50 @@ function mostrarPrestamos() {
             }
 
             acciones.append(botonEditar, botonEliminar);
-            fila.append(acciones);
         }
+        fila.append(acciones);
         listaPrestamos.append(fila);
+    });
+}
+
+// Nuevo: abre el modal con el valor y la fecha de cada cuota pagada (busca el prestamo por su codigo)
+async function verPagos(prestamo) {
+    try {
+        const resultado = await solicitarApi("GET", null, `${API_PRESTAMOS}?idPrestamo=${prestamo.idPrestamo}`);
+        mostrarPagos(resultado.prestamo, resultado.pagos);
+        modalPagos.show();
+    } catch (error) {
+        alert(error.message);
+    }
+}
+
+function mostrarPagos(prestamo, pagos) {
+    document.getElementById("tituloPagos").textContent = `Pagos del préstamo #${prestamo.idPrestamo}`;
+    document.getElementById("detallePagos").textContent =
+        `${prestamo.asociado} · Préstamo de ${formatearDinero(prestamo.valorPrestamo)} ` +
+        `en ${prestamo.numeroCuotas} cuotas de ${formatearDinero(prestamo.valorCuota)}`;
+    document.getElementById("pagosTotal").textContent = formatearDinero(prestamo.totalPagado);
+    document.getElementById("pagosSaldo").textContent = formatearDinero(prestamo.saldo);
+
+    const lista = document.getElementById("listaPagos");
+    lista.replaceChildren();
+    if (pagos.length === 0) {
+        const fila = document.createElement("tr");
+        const celda = crearCelda("Este préstamo aún no tiene pagos", "text-center text-muted");
+        celda.colSpan = 4;
+        fila.append(celda);
+        lista.append(fila);
+        return;
+    }
+    pagos.forEach((pago, indice) => {
+        const fila = document.createElement("tr");
+        fila.append(
+            crearCelda(indice + 1),
+            crearCelda(pago.fechaPago, "text-nowrap"),
+            crearCelda(pago.metodoPago),
+            crearCelda(formatearDinero(pago.valorCuota), "text-end text-nowrap")
+        );
+        lista.append(fila);
     });
 }
 
@@ -189,7 +281,8 @@ function configurarAcciones() {
     if (esAdministrador) {
         document.getElementById("botonNuevoPrestamo").classList.remove("d-none");
         document.getElementById("encabezadoAsociado").classList.remove("d-none");
-        document.getElementById("encabezadoAcciones").classList.remove("d-none");
+        // Nuevo: la busqueda por cedula y fechas es solo del admin
+        formularioFiltros.classList.remove("d-none");
         document.getElementById("textoAyuda").textContent =
             "Préstamos otorgados a los asociados. La tasa de interés es fija del 1% mensual.";
         accionesConfiguradas = true;

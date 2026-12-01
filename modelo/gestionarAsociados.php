@@ -93,6 +93,28 @@ function validarId($id) {
     return $idAsociado;
 }
 
+// Nuevo: filtros de la busqueda en la URL (?documento=...&genero=...&ciudad=...). Vacios = sin filtro.
+function leerFiltros($entrada) {
+    $texto = function ($campo, $maximo) use ($entrada) {
+        $valor = $entrada[$campo] ?? '';
+        return is_string($valor) ? mb_substr(trim($valor), 0, $maximo) : '';
+    };
+    $filtros = [
+        'documento' => $texto('documento', 20),
+        'genero' => $texto('genero', 20),
+        'ciudad' => $texto('ciudad', 50)
+    ];
+    if ($filtros['documento'] !== '' && !ctype_digit($filtros['documento'])) {
+        http_response_code(400);
+        throw new Exception("La cédula solo debe tener números");
+    }
+    if ($filtros['genero'] !== '' && !in_array($filtros['genero'], GENEROS, true)) {
+        http_response_code(400);
+        throw new Exception("Selecciona un género válido");
+    }
+    return $filtros;
+}
+
 try {
     // idAsociado se usa para que el admin no se elimine ni se quite el rol a si mismo
     if (!isset($_SESSION['documento'], $_SESSION['rol'], $_SESSION['idAsociado'])) {
@@ -120,7 +142,7 @@ try {
             $resultado = [
                 "success" => true,
                 "idAsociadoSesion" => $_SESSION['idAsociado'],
-                "asociados" => $asociados->obtenerAsociados()
+                "asociados" => $asociados->obtenerAsociados(leerFiltros($_GET))
             ];
             http_response_code(200);
             break;
@@ -187,10 +209,12 @@ try {
     echo json_encode($resultado);
 
 } catch (PDOException $e) {
-    // 23000: el documento ya existe (llave unica), igual que en guardarAsociado.php
+    // 23000: llave unica repetida, igual que en guardarAsociado.php.
+    // Puede ser el documento o (nuevo, indice unico uq_email de la tabla asociados) el email: el mensaje de MySQL dice cual.
     if ($e->getCode() == 23000) {
         http_response_code(409);
-        echo json_encode(["success" => false, "message" => "Ya existe un asociado con ese documento"]);
+        $campo = str_contains($e->getMessage(), 'uq_email') ? 'email' : 'documento';
+        echo json_encode(["success" => false, "message" => "Ya existe un asociado con ese $campo"]);
     } else {
         http_response_code(500);
         echo json_encode([

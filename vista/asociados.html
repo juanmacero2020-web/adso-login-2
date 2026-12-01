@@ -35,24 +35,59 @@
             </button>
         </div>
 
+        <!-- Nuevo: busqueda por cedula, genero (ej. Femenino) y ciudad (ej. Sogamoso). Se filtra en SQL. -->
+        <form id="formularioFiltros" class="card border-0 shadow-sm p-3 mb-3">
+            <div class="row g-2 align-items-end">
+                <div class="col-md-3">
+                    <label for="filtroDocumento" class="form-label small mb-1">Cédula</label>
+                    <input type="number" class="form-control" id="filtroDocumento" min="1" placeholder="1000100002">
+                </div>
+                <div class="col-md-3">
+                    <label for="filtroGenero" class="form-label small mb-1">Género</label>
+                    <select class="form-select" id="filtroGenero">
+                        <option value="">Todos</option>
+                        <option value="Femenino">Femenino</option>
+                        <option value="Masculino">Masculino</option>
+                        <option value="Otro">Otro</option>
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label for="filtroCiudad" class="form-label small mb-1">Ciudad</label>
+                    <input type="text" class="form-control" id="filtroCiudad" maxlength="50" placeholder="Sogamoso">
+                </div>
+                <div class="col-md-3 d-flex gap-2">
+                    <button type="submit" class="btn btn-club flex-fill">
+                        <i class="bi bi-search"></i> Buscar
+                    </button>
+                    <button type="button" id="botonLimpiarFiltros" class="btn btn-outline-secondary">Limpiar</button>
+                </div>
+            </div>
+        </form>
+        <p id="resumenAsociados" class="small text-muted mb-2"></p>
+
         <div class="card tarjeta-club shadow-sm">
             <div class="table-responsive">
                 <table class="table table-striped table-hover align-middle mb-0">
                     <thead class="table-dark">
                         <tr>
+                            <!-- Nuevo: se muestran todos los datos del asociado y sus actividades -->
                             <th scope="col">Documento</th>
                             <th scope="col">Nombre</th>
-                            <th scope="col">Email</th>
-                            <th scope="col">Teléfono</th>
+                            <th scope="col">Género</th>
+                            <th scope="col">Nacimiento</th>
+                            <th scope="col">Dirección</th>
                             <th scope="col">Ciudad</th>
+                            <th scope="col">Teléfono</th>
+                            <th scope="col">Email</th>
                             <th scope="col">Rol</th>
                             <th scope="col">Préstamos</th>
+                            <th scope="col">Actividades</th>
                             <th scope="col">Acciones</th>
                         </tr>
                     </thead>
                     <tbody id="listaAsociados">
                         <tr>
-                            <td colspan="8" class="text-center py-4">
+                            <td colspan="12" class="text-center py-4">
                                 Cargando asociados...
                             </td>
                         </tr>

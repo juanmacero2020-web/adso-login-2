@@ -12,17 +12,37 @@ class Asociados
         $this->conexion = (new Conexion())->conectar();
     }
 
-    public function obtenerAsociados()
+    // Nuevo: filtros opcionales por cedula, genero (ej. Femenino) y ciudad (ej. Sogamoso)
+    public function obtenerAsociados($filtros = [])
     {
+        $condiciones = [];
+        $parametros = [];
+        if (!empty($filtros['documento'])) {
+            $condiciones[] = "a.documento = :documento";
+            $parametros[':documento'] = $filtros['documento'];
+        }
+        if (!empty($filtros['genero'])) {
+            $condiciones[] = "a.genero = :genero";
+            $parametros[':genero'] = $filtros['genero'];
+        }
+        if (!empty($filtros['ciudad'])) {
+            $condiciones[] = "a.ciudad = :ciudad";
+            $parametros[':ciudad'] = $filtros['ciudad'];
+        }
+
         // No se consulta passwordHash: la contraseña nunca sale de la base de datos.
-        // Se cuentan los prestamos de cada asociado para mostrarlos en la tabla.
+        // Se cuentan los prestamos de cada asociado y (nuevo) las actividades en las que participo.
         $sql = "SELECT a.idAsociado, a.documento, a.nombres, a.apellidos, a.fechaNacimiento, a.genero,
                        a.direccionResidencia, a.ciudad, a.telefono, a.email, a.rol,
-                       (SELECT COUNT(*) FROM prestamos p WHERE p.idAsociado = a.idAsociado) AS prestamos
-                FROM asociados a
-                ORDER BY a.apellidos ASC, a.nombres ASC";
+                       (SELECT COUNT(*) FROM prestamos p WHERE p.idAsociado = a.idAsociado) AS prestamos,
+                       (SELECT COUNT(*) FROM actividades_asociado aa WHERE aa.idAsociado = a.idAsociado) AS actividades
+                FROM asociados a";
+        if ($condiciones) {
+            $sql .= " WHERE " . implode(" AND ", $condiciones);
+        }
+        $sql .= " ORDER BY a.apellidos ASC, a.nombres ASC";
         $consulta = $this->conexion->prepare($sql);
-        $consulta->execute();
+        $consulta->execute($parametros);
         return $consulta->fetchAll();
     }
 

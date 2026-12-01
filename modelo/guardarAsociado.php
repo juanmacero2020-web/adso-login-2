@@ -39,7 +39,9 @@ try {
 } catch (PDOException $e) {
     if ($e->getCode() == 23000) {
         http_response_code(409);
-        echo json_encode(["success" => false, "message" => "Error: El documento ya existe en la base de datos"]);
+        // Nuevo: tambien puede repetirse el email (indice unico uq_email de la tabla asociados)
+        $campo = str_contains($e->getMessage(), 'uq_email') ? 'email' : 'documento';
+        echo json_encode(["success" => false, "message" => "Error: El $campo ya existe en la base de datos"]);
     } else {
         http_response_code(500);
         echo json_encode(["success" => false, "message" => "Error de base de datos: " . $e->getMessage()]);

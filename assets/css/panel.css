@@ -48,3 +48,11 @@ body {
     --bs-btn-disabled-bg: var(--naranja-club);
     --bs-btn-disabled-border-color: var(--naranja-club);
 }
+
+/* Nuevo: en el modal de reparto resalta en naranja lo que le toca a cada participante */
+.caja-por-asociado {
+    border-color: var(--naranja-club) !important;
+}
+.caja-por-asociado #repartoPorAsociado {
+    color: var(--naranja-club);
+}

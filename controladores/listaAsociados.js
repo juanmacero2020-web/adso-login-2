@@ -5,8 +5,11 @@ let asociados = [];
 let idAsociadoSesion = 0; // El admin que inicio sesion: no se puede eliminar a si mismo
 const formulario = document.getElementById("formularioAsociado");
 const modalFormulario = new bootstrap.Modal(document.getElementById("modalFormulario"));
+const formularioFiltros = document.getElementById("formularioFiltros");
+const API_ASOCIADOS = "../modelo/gestionarAsociados.php";
 
-async function solicitarApi(metodo, datos) {
+// Nuevo: "ruta" permite mandar los filtros en la URL (solo en GET)
+async function solicitarApi(metodo, datos, ruta = API_ASOCIADOS) {
     const opciones = {
         method: metodo,
         headers: {
@@ -17,7 +20,7 @@ async function solicitarApi(metodo, datos) {
     if (datos) {
         opciones.body = JSON.stringify(datos);
     }
-    const respuesta = await fetch("../modelo/gestionarAsociados.php", opciones);
+    const respuesta = await fetch(ruta, opciones);
 
     if (respuesta.status === 401) {
         window.location.href = "../vista/login.html";
@@ -37,22 +40,45 @@ async function solicitarApi(metodo, datos) {
     return resultado;
 }
 
+// Filtros escritos en la busqueda, listos para la URL (?documento=...&genero=...&ciudad=...)
+function leerFiltros() {
+    return new URLSearchParams({
+        documento: document.getElementById("filtroDocumento").value.trim(),
+        genero: document.getElementById("filtroGenero").value,
+        ciudad: document.getElementById("filtroCiudad").value.trim()
+    });
+}
+
 async function cargarAsociados() {
     try {
-        const resultado = await solicitarApi("GET");
+        const resultado = await solicitarApi("GET", null, `${API_ASOCIADOS}?${leerFiltros()}`);
         idAsociadoSesion = Number(resultado.idAsociadoSesion);
         asociados = resultado.asociados;
+        const cantidad = asociados.length;
+        document.getElementById("resumenAsociados").textContent =
+            `${cantidad} ${cantidad === 1 ? "asociado" : "asociados"}`;
         mostrarAsociados();
     } catch (error) {
+        document.getElementById("resumenAsociados").textContent = "";
         mostrarMensajeTabla("No se pudieron cargar los asociados: " + error.message);
     }
 }
+
+formularioFiltros.addEventListener("submit", (evento) => {
+    evento.preventDefault();
+    cargarAsociados();
+});
+
+document.getElementById("botonLimpiarFiltros").addEventListener("click", () => {
+    formularioFiltros.reset();
+    cargarAsociados();
+});
 
 function mostrarMensajeTabla(mensaje) {
     listaAsociados.replaceChildren();
     const fila = document.createElement("tr");
     const celda = document.createElement("td");
-    celda.colSpan = 8;
+    celda.colSpan = 12;
     celda.className = "text-center py-4 text-muted";
     celda.textContent = mensaje;
     fila.append(celda);
@@ -61,7 +87,7 @@ function mostrarMensajeTabla(mensaje) {
 
 function mostrarAsociados() {
     if (asociados.length === 0) {
-        mostrarMensajeTabla("No hay asociados registrados");
+        mostrarMensajeTabla("No hay asociados que coincidan con la búsqueda");
         return;
     }
     listaAsociados.replaceChildren();
@@ -70,11 +96,15 @@ function mostrarAsociados() {
         fila.append(
             crearCelda(asociado.documento),
             crearCelda(`${asociado.nombres} ${asociado.apellidos}`),
-            crearCelda(asociado.email),
-            crearCelda(asociado.telefono),
+            crearCelda(asociado.genero),
+            crearCelda(asociado.fechaNacimiento, "text-nowrap"),
+            crearCelda(asociado.direccionResidencia),
             crearCelda(asociado.ciudad),
+            crearCelda(asociado.telefono),
+            crearCelda(asociado.email),
             crearCeldaRol(asociado.rol),
-            crearCelda(asociado.prestamos)
+            crearCelda(asociado.prestamos),
+            crearCelda(asociado.actividades)
         );
 
         // Botones de editar y eliminar, igual que en actividades.js
@@ -110,9 +140,12 @@ function mostrarAsociados() {
     });
 }
 
-function crearCelda(texto) {
+function crearCelda(texto, clase) {
     const celda = document.createElement("td");
     celda.textContent = texto;
+    if (clase) {
+        celda.className = clase;
+    }
     return celda;
 }
 

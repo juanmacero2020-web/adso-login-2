@@ -6,6 +6,9 @@ class Prestamos
 {
     // La tasa de interes del club es fija: 1% mensual
     const TASA_INTERES = 1;
+    // Nuevo: un asociado puede tener hasta 3 prestamos a la vez y entre todos no pasar de 80 millones
+    const MAXIMO_PRESTAMOS = 3;
+    const MAXIMO_VALOR = 80000000;
 
     private $conexion;
 
@@ -26,12 +29,33 @@ class Prestamos
                 INNER JOIN asociados a ON a.idAsociado = p.idAsociado";
     }
 
-    // Todos los prestamos del club (lo usa el administrador)
-    public function obtenerPrestamos()
+    // Todos los prestamos del club (lo usa el administrador).
+    // Nuevo: filtros opcionales por cedula del asociado y por rango de fechas (desde / hasta).
+    public function obtenerPrestamos($filtros = [])
     {
-        $sql = $this->consultaPrestamos() . " ORDER BY p.fechaPrestamo DESC, p.idPrestamo DESC";
+        $condiciones = [];
+        $parametros = [];
+        if (!empty($filtros['documento'])) {
+            $condiciones[] = "a.documento = :documento";
+            $parametros[':documento'] = $filtros['documento'];
+        }
+        if (!empty($filtros['desde'])) {
+            $condiciones[] = "p.fechaPrestamo >= :desde";
+            $parametros[':desde'] = $filtros['desde'];
+        }
+        if (!empty($filtros['hasta'])) {
+            $condiciones[] = "p.fechaPrestamo <= :hasta";
+            $parametros[':hasta'] = $filtros['hasta'];
+        }
+
+        $sql = $this->consultaPrestamos();
+        if ($condiciones) {
+            $sql .= " WHERE " . implode(" AND ", $condiciones);
+        }
+        $sql .= " ORDER BY p.fechaPrestamo DESC, p.idPrestamo DESC";
+
         $consulta = $this->conexion->prepare($sql);
-        $consulta->execute();
+        $consulta->execute($parametros);
         return array_map([$this, 'calcularResumen'], $consulta->fetchAll());
     }
 

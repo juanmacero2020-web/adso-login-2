@@ -70,6 +70,56 @@ function revisarPrestamoSinPagos($prestamos, $idPrestamo, $accion) {
     }
 }
 
+// Nuevo: maximo 3 prestamos a la vez y entre todos no mas de 80 millones.
+// Solo cuentan los prestamos que no estan pagados. Al editar, $idExcluir es el prestamo que se esta cambiando.
+function revisarLimites($prestamos, $idAsociado, $valorNuevo, $idExcluir = 0) {
+    $activos = array_filter(
+        $prestamos->obtenerPrestamosAsociado($idAsociado),
+        fn($p) => $p['estado'] !== 'Pagado' && (int) $p['idPrestamo'] !== (int) $idExcluir
+    );
+
+    if (count($activos) >= Prestamos::MAXIMO_PRESTAMOS) {
+        http_response_code(409);
+        throw new Exception("El asociado ya tiene " . Prestamos::MAXIMO_PRESTAMOS . " préstamos activos");
+    }
+
+    $suma = array_sum(array_column($activos, 'valorPrestamo'));
+    if ($suma + $valorNuevo > Prestamos::MAXIMO_VALOR) {
+        $disponible = max(0, Prestamos::MAXIMO_VALOR - $suma);
+        http_response_code(409);
+        throw new Exception("Se superan los 80 millones por asociado. Le quedan disponibles $"
+            . number_format($disponible, 0, ',', '.'));
+    }
+}
+
+// Nuevo: filtros del admin en la URL (?documento=...&desde=AAAA-MM-DD&hasta=AAAA-MM-DD). Vacios = sin filtro.
+function leerFiltros($entrada) {
+    $filtros = [];
+    $documento = $entrada['documento'] ?? '';
+    $documento = is_string($documento) ? trim($documento) : '';
+    if ($documento !== '' && !ctype_digit($documento)) {
+        http_response_code(400);
+        throw new Exception("La cédula solo debe tener números");
+    }
+    $filtros['documento'] = $documento;
+
+    foreach (['desde', 'hasta'] as $campo) {
+        $fecha = $entrada[$campo] ?? '';
+        $fecha = is_string($fecha) ? $fecha : '';
+        $fechaValida = $fecha !== '' ? DateTime::createFromFormat('Y-m-d', $fecha) : null;
+        if ($fecha !== '' && (!$fechaValida || $fechaValida->format('Y-m-d') !== $fecha)) {
+            http_response_code(400);
+            throw new Exception("Ingresa fechas válidas para el rango");
+        }
+        $filtros[$campo] = $fecha;
+    }
+    if ($filtros['desde'] !== '' && $filtros['hasta'] !== '' && $filtros['desde'] > $filtros['hasta']) {
+        http_response_code(400);
+        throw new Exception("La fecha 'desde' no puede ser mayor que la fecha 'hasta'");
+    }
+    return $filtros;
+}
+
 try {
     // idAsociado se guarda al iniciar sesion; si falta, la sesion es vieja y hay que entrar de nuevo
     if (!isset($_SESSION['documento'], $_SESSION['rol'], $_SESSION['idAsociado'])) {
@@ -95,9 +145,30 @@ try {
 
     switch ($metodo) {
         case 'GET':
-            // El admin ve todos los prestamos; el asociado solo los suyos
+            // Nuevo: ?idPrestamo=N devuelve las cuotas pagadas de ese prestamo (fecha y valor)
+            if (isset($_GET['idPrestamo'])) {
+                $idPrestamo = validarId($_GET['idPrestamo']);
+                // El asociado solo puede ver los pagos de sus propios prestamos
+                $prestamo = $_SESSION['rol'] === 'admin'
+                    ? $prestamos->obtenerPrestamo($idPrestamo)
+                    : $prestamos->obtenerPrestamoAsociado($idPrestamo, $_SESSION['idAsociado']);
+                if (!$prestamo) {
+                    http_response_code(404);
+                    throw new Exception("No se encontró el préstamo");
+                }
+                require_once __DIR__ . '/pagos.php';
+                $resultado = [
+                    "success" => true,
+                    "prestamo" => $prestamo,
+                    "pagos" => (new Pagos())->obtenerPagosPrestamo($idPrestamo)
+                ];
+                http_response_code(200);
+                break;
+            }
+
+            // El admin ve todos los prestamos (con filtros); el asociado solo los suyos
             if ($_SESSION['rol'] === 'admin') {
-                $lista = $prestamos->obtenerPrestamos();
+                $lista = $prestamos->obtenerPrestamos(leerFiltros($_GET));
             } else {
                 $lista = $prestamos->obtenerPrestamosAsociado($_SESSION['idAsociado']);
             }
@@ -118,6 +189,7 @@ try {
                 throw new Exception("No existe un asociado con ese documento");
             }
             $datos['idAsociado'] = $idAsociado;
+            revisarLimites($prestamos, $idAsociado, $datos['valorPrestamo']);
 
             $prestamos->guardar($datos);
             $resultado = [
@@ -139,6 +211,7 @@ try {
                 throw new Exception("No existe un asociado con ese documento");
             }
             $datos['idAsociado'] = $idAsociado;
+            revisarLimites($prestamos, $idAsociado, $datos['valorPrestamo'], $datos['idPrestamo']);
 
             $prestamos->editar($datos);
             $resultado = [

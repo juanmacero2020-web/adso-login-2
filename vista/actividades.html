@@ -28,7 +28,7 @@
             class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-3"
         >
             <p class="mb-0 text-muted">
-                Consulta las actividades programadas y su información.
+                Consulta las actividades del club, inscríbete y mira cuánto le toca a cada participante.
             </p>
             <button
                 id="botonNuevaActividad"
@@ -40,6 +40,31 @@
             </button>
         </div>
 
+        <!-- Nuevo: busqueda por nombre, municipio (ej. Paipa) y año (ej. 2018). Se filtra en SQL. -->
+        <form id="formularioFiltros" class="card border-0 shadow-sm p-3 mb-3">
+            <div class="row g-2 align-items-end">
+                <div class="col-md-4">
+                    <label for="filtroNombre" class="form-label small mb-1">Nombre de la actividad</label>
+                    <input type="text" class="form-control" id="filtroNombre" maxlength="100" placeholder="Torneo de tejo">
+                </div>
+                <div class="col-md-3">
+                    <label for="filtroMunicipio" class="form-label small mb-1">Municipio</label>
+                    <input type="text" class="form-control" id="filtroMunicipio" maxlength="50" placeholder="Paipa">
+                </div>
+                <div class="col-md-2">
+                    <label for="filtroAnio" class="form-label small mb-1">Año</label>
+                    <input type="number" class="form-control" id="filtroAnio" min="1900" max="2100" placeholder="2018">
+                </div>
+                <div class="col-md-3 d-flex gap-2">
+                    <button type="submit" class="btn btn-club flex-fill">
+                        <i class="bi bi-search"></i> Buscar
+                    </button>
+                    <button type="button" id="botonLimpiarFiltros" class="btn btn-outline-secondary">Limpiar</button>
+                </div>
+            </div>
+        </form>
+        <p id="resumenActividades" class="small text-muted mb-2"></p>
+
         <div class="card tarjeta-club shadow-sm">
             <div class="table-responsive">
                 <table class="table table-striped table-hover align-middle mb-0">
@@ -49,14 +74,14 @@
                             <th scope="col">Fecha</th>
                             <th scope="col">Municipio</th>
                             <th scope="col">Total recaudado</th>
-                            <th id="encabezadoAcciones" class="d-none" scope="col">
-                                Acciones
-                            </th>
+                            <th scope="col">Participantes</th>
+                            <!-- Ahora lo ven todos: participar y ver reparto. Editar/eliminar solo el admin -->
+                            <th scope="col">Acciones</th>
                         </tr>
                     </thead>
                     <tbody id="listaActividades">
                         <tr>
-                            <td colspan="5" class="text-center py-4">
+                            <td colspan="6" class="text-center py-4">
                                 Cargando actividades...
                             </td>
                         </tr>
@@ -99,6 +124,67 @@
                     <button type="submit" class="btn btn-club" id="botonGuardar">Guardar</button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- Nuevo: reparto del recaudo (50% fondo del club, 50% entre los participantes) -->
+    <div class="modal fade" id="modalReparto" tabindex="-1" aria-labelledby="tituloReparto" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h2 class="modal-title fs-5" id="tituloReparto">Reparto de la actividad</h2>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+
+                <div class="modal-body">
+                    <p id="detalleReparto" class="text-muted small mb-3"></p>
+
+                    <div class="row g-2 mb-3">
+                        <div class="col-6">
+                            <div class="border rounded p-2 h-100">
+                                <div class="small text-muted">Total recaudado</div>
+                                <div class="fw-bold" id="repartoTotal"></div>
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <div class="border rounded p-2 h-100">
+                                <div class="small text-muted">Fondo del club (50%)</div>
+                                <div class="fw-bold" id="repartoFondo"></div>
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <div class="border rounded p-2 h-100">
+                                <div class="small text-muted">Para participantes (50%)</div>
+                                <div class="fw-bold" id="repartoParticipantes"></div>
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <div class="border border-2 rounded p-2 h-100 caja-por-asociado">
+                                <div class="small text-muted">Le toca a cada uno</div>
+                                <div class="fw-bold fs-5" id="repartoPorAsociado"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <p id="avisoReparto" class="alert alert-warning small py-2 d-none"></p>
+
+                    <h3 class="fs-6 fw-bold">
+                        Participantes (<span id="repartoCantidad">0</span>)
+                    </h3>
+                    <table class="table table-sm align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th scope="col">Asociado</th>
+                                <th scope="col" class="text-end">Le corresponde</th>
+                            </tr>
+                        </thead>
+                        <tbody id="listaParticipantes"></tbody>
+                    </table>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cerrar</button>
+                </div>
+            </div>
         </div>
     </div>
 
