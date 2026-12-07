@@ -1,51 +1,25 @@
 <?php
+// Inicio de sesión: revisa email y contraseña y guarda los datos del asociado en $_SESSION
 session_start();
+header('Content-Type: application/json; charset=UTF-8');
+require_once __DIR__ . '/asociados.php';
 
-header("Content-Type: application/json; charset=UTF-8");
+// Datos enviados por controladores/login.js: { email, password }
+$datos = json_decode(file_get_contents('php://input'), true);
+$asociado = (new Asociados())->buscarPorEmail($datos['email']);
 
-try {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        throw new Exception("Método HTTP no permitido", 405);
-    }
-
-    $datos = json_decode(file_get_contents('php://input'), true);
-    if (!is_array($datos) || json_last_error() !== JSON_ERROR_NONE) {
-        throw new Exception("Datos inválidos", 400);
-    }
-
-    $email = $datos['email'] ?? '';
-    $password = $datos['password'] ?? '';
-    if (!is_string($email) || !is_string($password) || $email === "" || $password === "") {
-        throw new Exception("Email o contraseña inválidos", 400);
-    }
-
-    require_once __DIR__ . '/../config/conexion.php';
-    $conexion = (new Conexion())->conectar();
-
-    $consulta = $conexion->prepare("SELECT * FROM asociados WHERE email = :email");
-    $consulta->execute([':email' => $email]);
-    $asociados = $consulta->fetch();
-
-    // passwordHash puede ser NULL (asociados antiguos sin contraseña): no pueden entrar
-    if (!$asociados || empty($asociados['passwordHash']) || !password_verify($password, $asociados['passwordHash'])) {
-        throw new Exception("Email o contraseña incorrectos", 401);
-    }
-
-    $_SESSION['rol'] = strtolower($asociados['rol']);
-    $_SESSION['documento'] = $asociados['documento'];
-    // Nuevo: la tabla prestamos se relaciona por idAsociado, no por documento
-    $_SESSION['idAsociado'] = $asociados['idAsociado'];
+// password_verify compara la contraseña escrita con la cifrada en la base de datos
+if ($asociado && password_verify($datos['password'], $asociado['passwordHash'] ?? '')) {
+    // $_SESSION queda guardada en el servidor: las demás APIs la leen para saber quién es
+    $_SESSION['idAsociado'] = $asociado['idAsociado'];
+    $_SESSION['documento'] = $asociado['documento'];
+    $_SESSION['rol'] = $asociado['rol'];
 
     echo json_encode([
         "success" => true,
-        "rol" => $_SESSION['rol'],
-        "nombre" => $asociados['nombres'] . " " . $asociados['apellidos'],
+        "rol" => $asociado['rol'],
+        "nombre" => $asociado['nombres'] . " " . $asociado['apellidos']
     ]);
-
-} catch (PDOException $e) {
-    http_response_code(500);
-    echo json_encode(["success" => false, "message" => "Error de base de datos: " . $e->getMessage()]);
-} catch (Exception $e) {
-    http_response_code($e->getCode() ?: 500);
-    echo json_encode(["success" => false, "message" => $e->getMessage()]);
+} else {
+    echo json_encode(["success" => false, "message" => "Email o contraseña incorrectos"]);
 }

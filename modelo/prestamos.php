@@ -1,14 +1,19 @@
 <?php
 require_once __DIR__ . '/../config/conexion.php';
 
-// Nuevo: modelo de prestamos, con la misma forma que la clase Actividades (actividades.php)
+// Consultas SQL de la tabla prestamos
 class Prestamos
 {
-    // La tasa de interes del club es fija: 1% mensual
-    const TASA_INTERES = 1;
-    // Nuevo: un asociado puede tener hasta 3 prestamos a la vez y entre todos no pasar de 80 millones
-    const MAXIMO_PRESTAMOS = 3;
-    const MAXIMO_VALOR = 80000000;
+    const TASA_INTERES = 1;          // 1% mensual, fijo para todos los préstamos
+    const MAXIMO_PRESTAMOS = 3;      // préstamos sin pagar que puede tener un asociado
+    const MAXIMO_VALOR = 80000000;   // suma máxima de esos préstamos
+
+    // Parte común de las consultas: datos del préstamo, nombre del asociado y lo que ya pagó
+    const CONSULTA = "SELECT p.*, a.documento, CONCAT(a.nombres, ' ', a.apellidos) AS asociado,
+                             (SELECT COALESCE(SUM(pc.valorCuota), 0) FROM pagos_cuotas pc
+                              WHERE pc.idPrestamo = p.idPrestamo) AS totalPagado
+                      FROM prestamos p
+                      INNER JOIN asociados a ON a.idAsociado = p.idAsociado";
 
     private $conexion;
 
@@ -17,133 +22,66 @@ class Prestamos
         $this->conexion = (new Conexion())->conectar();
     }
 
-    // Consulta comun: datos del prestamo, nombre del asociado y lo que ya se ha pagado
-    private function consultaPrestamos()
+    // Todos los préstamos (admin). Los filtros vacíos no se aplican.
+    public function listar($documento, $desde, $hasta)
     {
-        return "SELECT p.idPrestamo, p.valorPrestamo, p.tasaInteres, p.numeroCuotas, p.fechaPrestamo,
-                       p.idAsociado, a.documento, CONCAT(a.nombres, ' ', a.apellidos) AS asociado,
-                       (SELECT COALESCE(SUM(pc.valorCuota), 0)
-                        FROM pagos_cuotas pc
-                        WHERE pc.idPrestamo = p.idPrestamo) AS totalPagado
-                FROM prestamos p
-                INNER JOIN asociados a ON a.idAsociado = p.idAsociado";
-    }
-
-    // Todos los prestamos del club (lo usa el administrador).
-    // Nuevo: filtros opcionales por cedula del asociado y por rango de fechas (desde / hasta).
-    public function obtenerPrestamos($filtros = [])
-    {
-        $condiciones = [];
+        $sql = self::CONSULTA . " WHERE 1 = 1";
         $parametros = [];
-        if (!empty($filtros['documento'])) {
-            $condiciones[] = "a.documento = :documento";
-            $parametros[':documento'] = $filtros['documento'];
-        }
-        if (!empty($filtros['desde'])) {
-            $condiciones[] = "p.fechaPrestamo >= :desde";
-            $parametros[':desde'] = $filtros['desde'];
-        }
-        if (!empty($filtros['hasta'])) {
-            $condiciones[] = "p.fechaPrestamo <= :hasta";
-            $parametros[':hasta'] = $filtros['hasta'];
-        }
 
-        $sql = $this->consultaPrestamos();
-        if ($condiciones) {
-            $sql .= " WHERE " . implode(" AND ", $condiciones);
+        if ($documento !== '') {
+            $sql .= " AND a.documento = :documento";
+            $parametros[':documento'] = $documento;
         }
-        $sql .= " ORDER BY p.fechaPrestamo DESC, p.idPrestamo DESC";
+        if ($desde !== '') {
+            $sql .= " AND p.fechaPrestamo >= :desde";
+            $parametros[':desde'] = $desde;
+        }
+        if ($hasta !== '') {
+            $sql .= " AND p.fechaPrestamo <= :hasta";
+            $parametros[':hasta'] = $hasta;
+        }
+        $sql .= " ORDER BY p.fechaPrestamo DESC";
 
         $consulta = $this->conexion->prepare($sql);
         $consulta->execute($parametros);
-        return array_map([$this, 'calcularResumen'], $consulta->fetchAll());
+        return array_map([$this, 'calcular'], $consulta->fetchAll());
     }
 
-    // Solo los prestamos del asociado que inicio sesion
-    public function obtenerPrestamosAsociado($idAsociado)
+    // Solo los préstamos de un asociado
+    public function listarDelAsociado($idAsociado)
     {
-        $sql = $this->consultaPrestamos() . " WHERE p.idAsociado = :idAsociado
-                ORDER BY p.fechaPrestamo DESC, p.idPrestamo DESC";
-        $consulta = $this->conexion->prepare($sql);
+        $consulta = $this->conexion->prepare(self::CONSULTA . " WHERE p.idAsociado = :idAsociado ORDER BY p.fechaPrestamo DESC");
         $consulta->execute([':idAsociado' => $idAsociado]);
-        return array_map([$this, 'calcularResumen'], $consulta->fetchAll());
+        return array_map([$this, 'calcular'], $consulta->fetchAll());
     }
 
-    // Un prestamo, solo si pertenece al asociado (lo usa gestionarPagos.php antes de guardar un abono)
-    public function obtenerPrestamoAsociado($idPrestamo, $idAsociado)
+    // Agrega a cada préstamo: valor de la cuota, saldo, cuotas pagadas, próximo pago y estado.
+    // Interés simple: total a pagar = valor + (valor x 1% x número de cuotas)
+    private function calcular($p)
     {
-        $sql = $this->consultaPrestamos() . " WHERE p.idPrestamo = :idPrestamo AND p.idAsociado = :idAsociado";
-        $consulta = $this->conexion->prepare($sql);
-        $consulta->execute([
-            ':idPrestamo' => $idPrestamo,
-            ':idAsociado' => $idAsociado
-        ]);
-        $prestamo = $consulta->fetch();
-        return $prestamo ? $this->calcularResumen($prestamo) : false;
-    }
+        $totalPagar = $p['valorPrestamo'] * (1 + $p['tasaInteres'] / 100 * $p['numeroCuotas']);
+        $p['valorCuota'] = round($totalPagar / $p['numeroCuotas'], 2);
+        $p['saldo'] = max(0, round($totalPagar - $p['totalPagado'], 2));
+        // + 0.01 para que los centavos del redondeo no hagan perder una cuota
+        $p['cuotasPagadas'] = min($p['numeroCuotas'], (int) floor(($p['totalPagado'] + 0.01) / $p['valorCuota']));
 
-    // Un prestamo por su id, de cualquier asociado (lo usa el admin antes de editar o eliminar)
-    public function obtenerPrestamo($idPrestamo)
-    {
-        $sql = $this->consultaPrestamos() . " WHERE p.idPrestamo = :idPrestamo";
-        $consulta = $this->conexion->prepare($sql);
-        $consulta->execute([':idPrestamo' => $idPrestamo]);
-        $prestamo = $consulta->fetch();
-        return $prestamo ? $this->calcularResumen($prestamo) : false;
-    }
+        // Cada mes que pasa desde la fecha del préstamo vence una cuota
+        $fecha = new DateTime($p['fechaPrestamo']);
+        $tiempo = $fecha->diff(new DateTime('today'));
+        $meses = $tiempo->invert ? 0 : $tiempo->y * 12 + $tiempo->m;
+        $cuotasVencidas = min($p['numeroCuotas'], $meses);
 
-    // Calcula cuota, saldo, proxima fecha y estado con interes simple:
-    // total a pagar = valor + (valor x tasa x numero de cuotas)
-    public function calcularResumen($prestamo)
-    {
-        $valor = (float) $prestamo['valorPrestamo'];
-        $tasa = (float) $prestamo['tasaInteres'];
-        $cuotas = (int) $prestamo['numeroCuotas'];
-        $totalPagado = (float) $prestamo['totalPagado'];
-
-        $totalPagar = round($valor * (1 + ($tasa / 100) * $cuotas), 2);
-        $valorCuota = round($totalPagar / $cuotas, 2);
-        $saldo = max(0, round($totalPagar - $totalPagado, 2));
-
-        // Cuotas completas que cubre lo pagado (+0.01 para no perder una cuota por el redondeo)
-        $cuotasPagadas = $saldo <= 0 ? $cuotas : min($cuotas, (int) floor(($totalPagado + 0.01) / $valorCuota));
-
-        // Meses que han pasado desde el prestamo: cada mes vence una cuota
-        $fechaPrestamo = new DateTime($prestamo['fechaPrestamo']);
-        $hoy = new DateTime('today');
-        $mesesTranscurridos = 0;
-        if ($hoy > $fechaPrestamo) {
-            $diferencia = $fechaPrestamo->diff($hoy);
-            $mesesTranscurridos = $diferencia->y * 12 + $diferencia->m;
-        }
-        $cuotasVencidas = min($cuotas, $mesesTranscurridos);
-        $debePagado = min($totalPagar, $cuotasVencidas * $valorCuota);
-
-        if ($saldo <= 0) {
-            $estado = 'Pagado';
-        } elseif ($totalPagado + 0.01 < $debePagado) {
-            $estado = 'En mora'; // Pago menos de lo que ya se vencio
+        if ($p['saldo'] == 0) {
+            $p['estado'] = 'Pagado';
+            $p['proximoPago'] = null;
         } else {
-            $estado = 'Al día';
+            $p['estado'] = $p['cuotasPagadas'] < $cuotasVencidas ? 'En mora' : 'Al día';
+            $p['proximoPago'] = $fecha->modify('+' . ($p['cuotasPagadas'] + 1) . ' months')->format('Y-m-d');
         }
-
-        // La siguiente cuota vence un mes despues de la ultima cuota pagada
-        $proximoPago = null;
-        if ($estado !== 'Pagado') {
-            $proximoPago = (clone $fechaPrestamo)->modify('+' . ($cuotasPagadas + 1) . ' months')->format('Y-m-d');
-        }
-
-        return array_merge($prestamo, [
-            'valorCuota' => $valorCuota,
-            'totalPagado' => $totalPagado,
-            'saldo' => $saldo,
-            'cuotasPagadas' => $cuotasPagadas,
-            'proximoPago' => $proximoPago,
-            'estado' => $estado
-        ]);
+        return $p;
     }
 
-    // Busca el id del asociado a partir de su documento (el admin escribe el documento en el formulario)
+    // El admin escribe la cédula; la tabla prestamos guarda el idAsociado
     public function buscarIdAsociado($documento)
     {
         $consulta = $this->conexion->prepare("SELECT idAsociado FROM asociados WHERE documento = :documento");
@@ -156,16 +94,15 @@ class Prestamos
         $sql = "INSERT INTO prestamos (valorPrestamo, tasaInteres, numeroCuotas, fechaPrestamo, idAsociado)
                 VALUES (:valorPrestamo, :tasaInteres, :numeroCuotas, :fechaPrestamo, :idAsociado)";
         $consulta = $this->conexion->prepare($sql);
-        return $consulta->execute([
+        $consulta->execute([
             ':valorPrestamo' => $datos['valorPrestamo'],
-            ':tasaInteres' => self::TASA_INTERES, // Siempre 1%, no se recibe del formulario
+            ':tasaInteres' => self::TASA_INTERES,
             ':numeroCuotas' => $datos['numeroCuotas'],
             ':fechaPrestamo' => $datos['fechaPrestamo'],
             ':idAsociado' => $datos['idAsociado']
         ]);
     }
 
-    // Igual que editar() de actividades.php. La tasa sigue fija en 1%.
     public function editar($datos)
     {
         $sql = "UPDATE prestamos
@@ -180,22 +117,11 @@ class Prestamos
             ':idAsociado' => $datos['idAsociado'],
             ':idPrestamo' => $datos['idPrestamo']
         ]);
-
-        if ($consulta->rowCount() > 0) {
-            return true; // Se actualizo al menos una fila
-        }
-
-        // rowCount() es 0 si los datos no cambiaron: comprobamos que el prestamo exista
-        $verificar = $this->conexion->prepare("SELECT 1 FROM prestamos WHERE idPrestamo = :idPrestamo");
-        $verificar->execute([':idPrestamo' => $datos['idPrestamo']]);
-        return (bool) $verificar->fetchColumn();
     }
 
-    // Igual que eliminar() de actividades.php
     public function eliminar($idPrestamo)
     {
         $consulta = $this->conexion->prepare("DELETE FROM prestamos WHERE idPrestamo = :idPrestamo");
         $consulta->execute([':idPrestamo' => $idPrestamo]);
-        return $consulta->rowCount() > 0;
     }
 }

@@ -1,172 +1,92 @@
-// Nuevo: controlador de pagos.html, con la misma estructura que actividades.js
-const listaPrestamos = document.getElementById("listaPrestamos");
+// Mis pagos: el asociado elige uno de sus préstamos y le registra un abono
+const API = "../modelo/gestionarPagos.php";
+const tabla = document.getElementById("listaPrestamos");
 const formulario = document.getElementById("formularioPago");
 const botonGuardar = document.getElementById("botonGuardar");
-let prestamos = [];
-let documentoAsociado = "";
+let documento = ""; // cédula del asociado de la sesión (la envía PHP)
 
-async function solicitarApi(metodo, datos) {
-    const opciones = {
+// Envía una petición a PHP y devuelve su respuesta JSON convertida en objeto
+async function enviar(url, metodo, datos) {
+    const respuesta = await fetch(url, {
         method: metodo,
-        headers: {
-            "Content-Type": "application/json"
-        }
-    };
-    // GET no puede llevar cuerpo; solo se envia cuando hay datos
-    if (datos) {
-        opciones.body = JSON.stringify(datos);
-    }
-    const respuesta = await fetch("../modelo/gestionarPagos.php", opciones);
-
-    if (respuesta.status === 401) {
-        window.location.href = "../vista/login.html";
-        throw new Error("Sesión expirada");
-    }
-
-    let resultado;
-    try {
-        resultado = await respuesta.json();
-    } catch {
-        throw new Error(`El servidor respondió con un error (${respuesta.status})`);
-    }
-
-    if (!respuesta.ok || !resultado.success) {
-        throw new Error(resultado.message || "Error en la solicitud");
-    }
-    return resultado;
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(datos)
+    });
+    return respuesta.json();
 }
 
-async function cargarPagos() {
-    try {
-        const resultado = await solicitarApi("GET");
-        documentoAsociado = resultado.documento;
-        prestamos = resultado.prestamos;
-
-        limpiarFormulario();
-        mostrarPrestamos();
-    } catch (error) {
-        mostrarMensajeTabla("No se pudieron cargar los préstamos: " + error.message);
-    }
-}
-
-function mostrarMensajeTabla(mensaje) {
-    listaPrestamos.replaceChildren();
-    const fila = document.createElement("tr");
-    const celda = document.createElement("td");
-    celda.colSpan = 6;
-    celda.className = "text-center py-4 text-muted";
-    celda.textContent = mensaje;
-    fila.append(celda);
-    listaPrestamos.append(fila);
-}
-
-function formatearDinero(valor) {
-    if (valor === null) {
-        return "pendiente";
-    }
+function dinero(valor) {
     return Number(valor).toLocaleString("es-CO", { style: "currency", currency: "COP" });
 }
 
-function mostrarPrestamos() {
-    if (prestamos.length === 0) {
-        mostrarMensajeTabla("No tienes préstamos registrados");
+// 1. Pide a PHP los préstamos del asociado y los muestra en la tabla
+async function cargarPrestamos() {
+    const resultado = await enviar(API, "GET");
+    if (!resultado.success) {
+        tabla.innerHTML = `<tr><td colspan="6" class="text-center">${resultado.message}</td></tr>`;
         return;
     }
-    listaPrestamos.replaceChildren();
-    prestamos.forEach((prestamo) => {
+    documento = resultado.documento;
+    limpiarFormulario();
+
+    tabla.innerHTML = "";
+    resultado.prestamos.forEach((p) => {
         const fila = document.createElement("tr");
-        fila.dataset.idPrestamo = prestamo.idPrestamo;
-        // text-nowrap: los valores no se parten en dos lineas.
-        // Proximo pago y Estado se ven en "Mis Préstamos"; aqui solo lo necesario para abonar.
-        fila.append(
-            crearCelda(prestamo.idPrestamo),
-            crearCelda(formatearDinero(prestamo.valorPrestamo), "text-nowrap"),
-            crearCelda(`${prestamo.cuotasPagadas} / ${prestamo.numeroCuotas}`, "text-nowrap"),
-            crearCelda(formatearDinero(prestamo.valorCuota), "text-nowrap"),
-            crearCelda(formatearDinero(prestamo.saldo), "text-nowrap")
-        );
-
-        const acciones = document.createElement("td");
-        const botonSeleccionar = document.createElement("button");
-        botonSeleccionar.type = "button";
-        botonSeleccionar.className = "btn btn-sm btn-outline-primary text-nowrap";
-        botonSeleccionar.innerHTML = `<i class="bi bi-check2-circle"></i> Seleccionar`;
-        // Un prestamo pagado ya no recibe abonos
-        if (prestamo.estado === "Pagado") {
-            botonSeleccionar.disabled = true;
-            botonSeleccionar.title = "Préstamo pagado";
-        }
-        botonSeleccionar.addEventListener("click", () => seleccionarPrestamo(prestamo));
-        acciones.append(botonSeleccionar);
-        fila.append(acciones);
-
-        listaPrestamos.append(fila);
+        fila.innerHTML = `
+            <td>${p.idPrestamo}</td>
+            <td>${dinero(p.valorPrestamo)}</td>
+            <td>${p.cuotasPagadas} / ${p.numeroCuotas}</td>
+            <td>${dinero(p.valorCuota)}</td>
+            <td>${dinero(p.saldo)}</td>
+            <td>
+                <button class="btn btn-sm btn-outline-primary" ${p.estado === "Pagado" ? "disabled" : ""}>
+                    <i class="bi bi-check2-circle"></i> Seleccionar
+                </button>
+            </td>`;
+        fila.querySelector("button").addEventListener("click", () => seleccionarPrestamo(p));
+        tabla.append(fila);
     });
 }
 
-// La clase es opcional (por ejemplo "text-nowrap")
-function crearCelda(texto, clase) {
-    const celda = document.createElement("td");
-    celda.textContent = texto;
-    if (clase) {
-        celda.className = clase;
-    }
-    return celda;
+// 2. Pasa el préstamo elegido al formulario del abono
+function seleccionarPrestamo(p) {
+    document.getElementById("idPrestamo").value = p.idPrestamo;
+    document.getElementById("prestamoSeleccionado").value = `#${p.idPrestamo} - ${dinero(p.valorPrestamo)}`;
+    document.getElementById("saldoPendiente").value = dinero(p.saldo);
+    document.getElementById("valorCuotaPrestamo").value = dinero(p.valorCuota);
+    // Sugiere pagar una cuota; el abono no puede pasar del saldo (atributo max)
+    document.getElementById("valorAbono").value = Math.min(p.valorCuota, p.saldo);
+    document.getElementById("valorAbono").max = p.saldo;
+    botonGuardar.disabled = false; // ya hay préstamo elegido: se puede guardar
 }
 
-// Pasa los datos del prestamo elegido al formulario de abono
-function seleccionarPrestamo(prestamo) {
-    document.getElementById("idPrestamo").value = prestamo.idPrestamo;
-    document.getElementById("prestamoSeleccionado").value = `#${prestamo.idPrestamo} - ${formatearDinero(prestamo.valorPrestamo)}`;
-    document.getElementById("saldoPendiente").value = formatearDinero(prestamo.saldo);
-    document.getElementById("valorCuotaPrestamo").value = formatearDinero(prestamo.valorCuota);
-
-    // Sugiere pagar una cuota; si queda menos que una cuota, sugiere el saldo
-    const valorAbono = document.getElementById("valorAbono");
-    valorAbono.value = Math.min(prestamo.valorCuota, prestamo.saldo);
-    valorAbono.max = prestamo.saldo;
-
-    // Resalta la fila elegida en la tabla
-    listaPrestamos.querySelectorAll("tr").forEach((fila) => {
-        fila.classList.toggle("table-warning", fila.dataset.idPrestamo === String(prestamo.idPrestamo));
-    });
-
-    botonGuardar.disabled = false;
-    valorAbono.focus();
-}
-
+// Vacía el formulario y vuelve a desactivar "Guardar abono"
 function limpiarFormulario() {
     formulario.reset();
     document.getElementById("idPrestamo").value = "";
-    document.getElementById("documento").value = documentoAsociado;
-    listaPrestamos.querySelectorAll("tr").forEach((fila) => fila.classList.remove("table-warning"));
+    document.getElementById("documento").value = documento;
     botonGuardar.disabled = true;
 }
-document.getElementById("botonLimpiar").addEventListener("click", limpiarFormulario);
 
+// 3. Envía el abono a PHP
 formulario.addEventListener("submit", async (evento) => {
     evento.preventDefault();
-    const idPrestamo = document.getElementById("idPrestamo").value;
-    if (!idPrestamo) {
-        alert("Selecciona un préstamo de la tabla");
+    // El formulario tiene "novalidate": aquí se piden las validaciones del HTML (required, min, max)
+    if (!formulario.reportValidity()) {
         return;
     }
     const datos = {
-        idPrestamo: Number(idPrestamo),
-        documento: document.getElementById("documento").value,
-        valorCuota: Number(document.getElementById("valorAbono").value),
-        // La fecha no se envia: el servidor guarda la fecha de hoy
+        idPrestamo: document.getElementById("idPrestamo").value,
+        valorCuota: document.getElementById("valorAbono").value,
         metodoPago: document.getElementById("metodoPago").value
     };
-    botonGuardar.disabled = true; // Evita guardar dos veces el mismo abono
-    try {
-        await solicitarApi("POST", datos);
-        alert("Abono registrado correctamente");
-        cargarPagos(); // Recarga la tabla para ver el nuevo saldo
-    } catch (error) {
-        alert(error.message);
-        botonGuardar.disabled = false;
+    const resultado = await enviar(API, "POST", datos);
+    alert(resultado.message);
+    if (resultado.success) {
+        cargarPrestamos(); // recarga la tabla (y limpia el formulario) para ver el nuevo saldo
     }
 });
 
-cargarPagos();
+document.getElementById("botonLimpiar").addEventListener("click", limpiarFormulario);
+
+cargarPrestamos();

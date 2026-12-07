@@ -1,126 +1,45 @@
 <?php
-// Nuevo: API de pagos del asociado, con la misma estructura que gestionarActividades.php
+// API de pagos: la llama controladores/pagos.js con fetch y responde en JSON
 session_start();
 header('Content-Type: application/json; charset=UTF-8');
+require_once __DIR__ . '/prestamos.php';
+require_once __DIR__ . '/pagos.php';
 
-function leerDatos() {
-    $datos = json_decode(file_get_contents('php://input'), true);
-    if (!is_array($datos) || json_last_error() !== JSON_ERROR_NONE) {
-        http_response_code(400);
-        throw new Exception("Datos inválidos: " . json_last_error_msg());
-    }
-    return $datos;
+// 1. Permisos: hay que haber iniciado sesión
+if (!isset($_SESSION['idAsociado'])) {
+    echo json_encode(["success" => false, "message" => "Inicia sesión para ver tus pagos"]);
+    exit;
 }
 
-function validarId($id) {
-    $idPrestamo = filter_var($id, FILTER_VALIDATE_INT, ["options" => ["min_range" => 1]]);
-    if ($idPrestamo === false) {
-        http_response_code(400);
-        throw new Exception("Selecciona un préstamo de la tabla");
-    }
-    return $idPrestamo;
-}
+// 2. Datos enviados por el JS
+$metodo = $_SERVER['REQUEST_METHOD'];
+$datos = json_decode(file_get_contents('php://input'), true);
 
-function validarPago($datos) {
-    // El documento del formulario debe ser el mismo del asociado que inicio sesion
-    $documento = $datos['documento'] ?? '';
-    if (!is_scalar($documento) || (string) $documento !== (string) $_SESSION['documento']) {
-        http_response_code(400);
-        throw new Exception("El documento no corresponde al asociado que inició sesión");
-    }
-
-    $valor = $datos['valorCuota'] ?? null;
-    if (!is_numeric($valor) || $valor <= 0) {
-        http_response_code(400);
-        throw new Exception("El valor a abonar debe ser un número mayor a 0");
-    }
-
-    $metodoPago = $datos['metodoPago'] ?? null;
-    if (!in_array($metodoPago, Pagos::METODOS_PAGO, true)) {
-        http_response_code(400);
-        throw new Exception("Selecciona un método de pago válido");
-    }
-
-    return [
-        'idPrestamo' => validarId($datos['idPrestamo'] ?? null),
-        'valorCuota' => round((float) $valor, 2),
-        // La fecha de pago ya no se pide en el formulario: siempre es la fecha de hoy (hora de Colombia)
-        'fechaPago' => date('Y-m-d'),
-        'metodoPago' => $metodoPago
-    ];
-}
-
+// 3. GET: préstamos del asociado para elegir a cuál abonar. POST: guarda el abono.
 try {
-    // idAsociado se guarda al iniciar sesion; si falta, la sesion es vieja y hay que entrar de nuevo
-    if (!isset($_SESSION['documento'], $_SESSION['rol'], $_SESSION['idAsociado'])) {
-        http_response_code(401);
-        throw new Exception("Inicia sesión para acceder a tus pagos");
+    if ($metodo === 'GET') {
+        $respuesta = [
+            "success" => true,
+            "documento" => $_SESSION['documento'],
+            "prestamos" => (new Prestamos())->listarDelAsociado($_SESSION['idAsociado'])
+        ];
+    } elseif ($metodo === 'POST') {
+        // Reglas: solo se abona a un préstamo propio y sin pasar del saldo
+        $misPrestamos = array_column((new Prestamos())->listarDelAsociado($_SESSION['idAsociado']), null, 'idPrestamo');
+        $prestamo = $misPrestamos[$datos['idPrestamo']] ?? null; // null si el préstamo no es suyo
+        if (!$prestamo) {
+            throw new Exception("Ese préstamo no es tuyo");
+        }
+        if ($datos['valorCuota'] > $prestamo['saldo']) {
+            throw new Exception("El abono no puede ser mayor al saldo pendiente");
+        }
+
+        (new Pagos())->guardar($datos);
+        $respuesta = ["success" => true, "message" => "Abono registrado"];
     }
 
-    $metodo = $_SERVER['REQUEST_METHOD'];
-    if (!in_array($metodo, ['GET', 'POST'], true)) {
-        http_response_code(405);
-        throw new Exception("Método HTTP no permitido");
-    }
+    echo json_encode($respuesta);
 
-    require_once __DIR__ . '/prestamos.php';
-    require_once __DIR__ . '/pagos.php';
-    $prestamos = new Prestamos();
-    $pagos = new Pagos();
-
-    switch ($metodo) {
-        case 'GET':
-            // Datos para llenar la pagina: documento del formulario y prestamos para elegir
-            $resultado = [
-                "success" => true,
-                "documento" => $_SESSION['documento'],
-                "prestamos" => $prestamos->obtenerPrestamosAsociado($_SESSION['idAsociado'])
-            ];
-            http_response_code(200);
-            break;
-
-        case 'POST':
-            $datos = validarPago(leerDatos());
-
-            // Solo se puede abonar a un prestamo propio
-            $prestamo = $prestamos->obtenerPrestamoAsociado($datos['idPrestamo'], $_SESSION['idAsociado']);
-            if (!$prestamo) {
-                http_response_code(404);
-                throw new Exception("No se encontró el préstamo");
-            }
-            if ($prestamo['saldo'] <= 0) {
-                http_response_code(400);
-                throw new Exception("Este préstamo ya está pagado");
-            }
-            if ($datos['valorCuota'] > $prestamo['saldo']) {
-                http_response_code(400);
-                throw new Exception("El abono no puede ser mayor al saldo pendiente ($" . number_format($prestamo['saldo'], 2, ',', '.') . ")");
-            }
-
-            $pagos->guardar($datos);
-            $resultado = [
-                "success" => true,
-                "message" => "Abono registrado correctamente"
-            ];
-            http_response_code(201);
-            break;
-    }
-
-    echo json_encode($resultado);
-
-} catch (PDOException $e) {
-    http_response_code(500);
-    echo json_encode([
-        "success" => false,
-        "message" => "Error en la base de datos: " . $e->getMessage()
-    ]);
 } catch (Exception $e) {
-    $codigo = http_response_code();
-    if (!$codigo || $codigo === 200) {
-        http_response_code(400);
-    }
-    echo json_encode([
-        "success" => false,
-        "message" => $e->getMessage()
-    ]);
+    echo json_encode(["success" => false, "message" => $e->getMessage()]);
 }
