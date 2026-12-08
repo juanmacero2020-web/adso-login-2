@@ -81,6 +81,16 @@ class Prestamos
         return $p;
     }
 
+    // Regla del club: máximo 3 préstamos sin pagar y 80 millones entre todos.
+    // Al editar se envía $idPrestamo para no contar el préstamo que se está cambiando (se cuenta con su valor nuevo).
+    public function superaLimite($idAsociado, $valorNuevo, $idPrestamo = 0)
+    {
+        $activos = array_filter($this->listarDelAsociado($idAsociado),
+            fn($p) => $p['estado'] !== 'Pagado' && $p['idPrestamo'] != $idPrestamo);
+        $deuda = array_sum(array_column($activos, 'valorPrestamo'));
+        return count($activos) >= self::MAXIMO_PRESTAMOS || $deuda + $valorNuevo > self::MAXIMO_VALOR;
+    }
+
     // El admin escribe la cédula; la tabla prestamos guarda el idAsociado
     public function buscarIdAsociado($documento)
     {

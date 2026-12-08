@@ -47,9 +47,7 @@ try {
         }
 
         // Regla del club: máximo 3 préstamos sin pagar y 80 millones entre todos
-        $activos = array_filter($prestamos->listarDelAsociado($datos['idAsociado']), fn($p) => $p['estado'] !== 'Pagado');
-        $deuda = array_sum(array_column($activos, 'valorPrestamo'));
-        if (count($activos) >= Prestamos::MAXIMO_PRESTAMOS || $deuda + $datos['valorPrestamo'] > Prestamos::MAXIMO_VALOR) {
+        if ($prestamos->superaLimite($datos['idAsociado'], $datos['valorPrestamo'])) {
             throw new Exception("El asociado supera el límite del club: máximo 3 préstamos y 80 millones");
         }
 
@@ -60,6 +58,11 @@ try {
         $datos['idAsociado'] = $prestamos->buscarIdAsociado($datos['documento']);
         if (!$datos['idAsociado']) {
             throw new Exception("No existe un asociado con ese documento");
+        }
+        // Misma regla del límite al editar (se puede haber subido el valor o cambiado de asociado).
+        // Se pasa idPrestamo para que el préstamo que se edita no se cuente dos veces.
+        if ($prestamos->superaLimite($datos['idAsociado'], $datos['valorPrestamo'], $datos['idPrestamo'])) {
+            throw new Exception("El asociado supera el límite del club: máximo 3 préstamos y 80 millones");
         }
         $prestamos->editar($datos);
         $respuesta = ["success" => true, "message" => "Préstamo actualizado"];

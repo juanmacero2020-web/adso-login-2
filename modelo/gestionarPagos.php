@@ -30,6 +30,10 @@ try {
         if (!$prestamo) {
             throw new Exception("Ese préstamo no es tuyo");
         }
+        // El abono debe ser un número mayor que cero (el JS lo pide, pero aquí se revisa por si envían otro valor)
+        if (!is_numeric($datos['valorCuota']) || $datos['valorCuota'] <= 0) {
+            throw new Exception("El abono debe ser mayor que cero");
+        }
         if ($datos['valorCuota'] > $prestamo['saldo']) {
             throw new Exception("El abono no puede ser mayor al saldo pendiente");
         }
